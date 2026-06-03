@@ -1,0 +1,155 @@
+// Prisma schema for the local MVP.
+// The datasource URL comes from DATABASE_URL in your local environment file.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+/// The current manual pipeline stage for a repository.
+enum ProjectStage {
+  FOUND
+  QUALIFIED
+  DRAFTED
+  APPROVED
+  SENT
+  REPLIED
+  OPTED_OUT
+  ARCHIVED
+}
+
+/// The result of a qualification review.
+enum QualificationStatus {
+  PENDING
+  QUALIFIED
+  NOT_A_FIT
+  NEEDS_REVIEW
+}
+
+/// Signal categories the copilot can explain to a reviewer.
+enum SignalKind {
+  FIT
+  MOMENTUM
+  PAIN
+  CONTACTABILITY
+  RESPECT_RISK
+}
+
+/// Draft state stays review-first. There is no auto-send in this MVP.
+enum DraftStatus {
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+}
+
+/// Manual events that describe where a project is in the outreach pipeline.
+enum OutreachEventType {
+  FOUND
+  QUALIFIED
+  DRAFTED
+  APPROVED
+  SENT
+  REPLIED
+  OPTED_OUT
+  NOTE
+}
+
+model Project {
+  id                  String              @id @default(cuid())
+  owner               String
+  repoName            String
+  name                String
+  githubUrl           String              @unique
+  description         String?
+  primaryLanguage     String?
+  stars               Int                 @default(0)
+  forks               Int                 @default(0)
+  openIssues          Int                 @default(0)
+  lastPushedAt        DateTime?
+  readmeExcerpt       String?
+  stage               ProjectStage        @default(FOUND)
+  qualificationStatus QualificationStatus @default(PENDING)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  signals           Signal[]
+  qualificationRuns QualificationRun[]
+  outreachDrafts    OutreachDraft[]
+  outreachEvents    OutreachEvent[]
+
+  @@index([stage])
+  @@index([qualificationStatus])
+  @@index([owner, repoName])
+}
+
+model Signal {
+  id        String     @id @default(cuid())
+  projectId String
+  kind      SignalKind
+  score     Int?
+  summary   String
+  evidence  String?
+  createdAt DateTime   @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([kind])
+}
+
+model QualificationRun {
+  id                  String              @id @default(cuid())
+  projectId           String
+  fitScore            Int
+  momentumScore       Int
+  painScore           Int
+  contactabilityScore Int
+  respectRiskScore    Int
+  overallScore        Int
+  status              QualificationStatus @default(NEEDS_REVIEW)
+  summary             String
+  createdAt           DateTime            @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([status])
+}
+
+model OutreachDraft {
+  id             String      @id @default(cuid())
+  projectId      String
+  subject        String
+  body           String
+  status         DraftStatus @default(NEEDS_REVIEW)
+  recipientName  String?
+  recipientEmail String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  events  OutreachEvent[]
+
+  @@index([projectId])
+  @@index([status])
+}
+
+model OutreachEvent {
+  id        String            @id @default(cuid())
+  projectId String
+  draftId   String?
+  type      OutreachEventType
+  note      String?
+  createdAt DateTime          @default(now())
+
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  draft   OutreachDraft? @relation(fields: [draftId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
+  @@index([draftId])
+  @@index([type])
+}
