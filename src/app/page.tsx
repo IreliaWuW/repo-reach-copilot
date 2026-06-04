@@ -1,4 +1,5 @@
 import { unstable_rethrow } from "next/navigation";
+import Link from "next/link";
 
 import { getDashboardData } from "@/lib/dashboard";
 
@@ -185,6 +186,12 @@ export default async function Home() {
                       label={project.qualificationStatus}
                       styles={qualificationStyles}
                     />
+                    <Link
+                      className="inline-flex min-h-7 items-center rounded-md border border-zinc-300 bg-white px-2.5 text-xs font-medium text-zinc-800 transition hover:border-emerald-300 hover:text-emerald-700"
+                      href={`/projects/${project.id}`}
+                    >
+                      View details
+                    </Link>
                   </div>
 
                   <div className="text-sm text-zinc-600 lg:text-right">

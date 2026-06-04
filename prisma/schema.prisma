@@ -37,6 +37,12 @@ enum SignalKind {
   PAIN
   CONTACTABILITY
   RESPECT_RISK
+  HAS_HOMEPAGE
+  HAS_DOCS
+  HAS_RECENT_ACTIVITY
+  HAS_CLEAR_USE_CASE
+  HAS_COMMUNITY_LINKS
+  HAS_PRICING_OR_COMMERCIAL_LINK
 }
 
 /// Draft state stays review-first. There is no auto-send in this MVP.
@@ -71,6 +77,7 @@ model Project {
   openIssues          Int                 @default(0)
   lastPushedAt        DateTime?
   readmeExcerpt       String?
+  readmeText          String?
   stage               ProjectStage        @default(FOUND)
   qualificationStatus QualificationStatus @default(PENDING)
   createdAt           DateTime            @default(now())

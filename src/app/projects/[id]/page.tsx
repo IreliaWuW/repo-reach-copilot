@@ -1,0 +1,301 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+
+import { analyzeProject } from "@/app/projects/[id]/actions";
+import { AnalyzeButton } from "@/app/projects/[id]/AnalyzeButton";
+import { simpleSignalKinds } from "@/lib/project-analysis";
+import { prisma } from "@/lib/prisma";
+
+const numberFormatter = new Intl.NumberFormat("en-US");
+const dateFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+const signalLabels: Record<string, string> = {
+  HAS_HOMEPAGE: "hasHomepage",
+  HAS_DOCS: "hasDocs",
+  HAS_RECENT_ACTIVITY: "hasRecentActivity",
+  HAS_CLEAR_USE_CASE: "hasClearUseCase",
+  HAS_COMMUNITY_LINKS: "hasCommunityLinks",
+  HAS_PRICING_OR_COMMERCIAL_LINK: "hasPricingOrCommercialLink",
+};
+
+type ProjectPageProps = {
+  params: Promise<{
+    id: string;
+  }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function getSingleParam(
+  searchParams: Record<string, string | string[] | undefined>,
+  key: string,
+) {
+  const value = searchParams[key];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function formatNumber(value: number) {
+  return numberFormatter.format(value);
+}
+
+function formatDate(value: Date | null) {
+  if (!value) {
+    return "Unknown";
+  }
+
+  return dateFormatter.format(value);
+}
+
+function getReadmePreview(readmeText: string | null, readmeExcerpt: string | null) {
+  const text = readmeText || readmeExcerpt || "";
+
+  if (!text.trim()) {
+    return "";
+  }
+
+  return text.trim().slice(0, 2400);
+}
+
+async function getProject(projectId: string) {
+  await connection();
+
+  return prisma.project.findUnique({
+    where: {
+      id: projectId,
+    },
+    include: {
+      signals: {
+        where: {
+          kind: {
+            in: simpleSignalKinds,
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+      },
+    },
+  });
+}
+
+function Notice({
+  analyzed,
+  error,
+}: {
+  analyzed?: string;
+  error?: string;
+}) {
+  if (analyzed) {
+    return (
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        Project analyzed. README text and rule-based signals were saved.
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+        Analysis failed. Check the repository URL, GitHub rate limits, or your
+        optional `GITHUB_TOKEN`, then try again.
+      </div>
+    );
+  }
+
+  return null;
+}
+
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: ProjectPageProps) {
+  const [{ id }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  const project = await getProject(id);
+
+  if (!project) {
+    notFound();
+  }
+
+  const readmePreview = getReadmePreview(
+    project.readmeText,
+    project.readmeExcerpt,
+  );
+  const analyzed = getSingleParam(resolvedSearchParams, "analyzed");
+  const error = getSingleParam(resolvedSearchParams, "error");
+
+  return (
+    <main className="min-h-screen bg-stone-50 text-zinc-950">
+      <section className="border-b border-zinc-200 bg-white">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-5 py-8 sm:px-8 lg:px-10">
+          <div className="flex flex-wrap gap-3 text-sm font-medium">
+            <Link
+              className="text-emerald-700 underline-offset-4 hover:underline"
+              href="/"
+            >
+              Back to dashboard
+            </Link>
+            <Link
+              className="text-zinc-600 underline-offset-4 hover:text-emerald-700 hover:underline"
+              href="/search"
+            >
+              Search repositories
+            </Link>
+          </div>
+
+          <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+            <div>
+              <p className="text-sm font-medium text-emerald-700">
+                Saved project
+              </p>
+              <h1 className="mt-2 text-4xl font-semibold">{project.name}</h1>
+              <p className="mt-3 max-w-3xl text-base leading-7 text-zinc-600">
+                {project.description ?? "No description captured yet."}
+              </p>
+            </div>
+
+            <form action={analyzeProject}>
+              <input name="projectId" type="hidden" value={project.id} />
+              <AnalyzeButton />
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto grid w-full max-w-6xl gap-6 px-5 py-8 sm:px-8 lg:px-10">
+        <Notice analyzed={analyzed} error={error} />
+
+        <section className="grid gap-4 rounded-lg border border-zinc-200 bg-white p-5 shadow-sm md:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Owner</p>
+            <p className="mt-2 text-lg font-semibold">{project.owner}</p>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Stars</p>
+            <p className="mt-2 text-lg font-semibold">
+              {formatNumber(project.stars)}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Forks</p>
+            <p className="mt-2 text-lg font-semibold">
+              {formatNumber(project.forks)}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Language</p>
+            <p className="mt-2 text-lg font-semibold">
+              {project.primaryLanguage ?? "Unknown"}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Open issues</p>
+            <p className="mt-2 text-lg font-semibold">
+              {formatNumber(project.openIssues)}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-zinc-500">Last pushed</p>
+            <p className="mt-2 text-lg font-semibold">
+              {formatDate(project.lastPushedAt)}
+            </p>
+          </div>
+          <div className="md:col-span-2">
+            <p className="text-sm font-medium text-zinc-500">Repo URL</p>
+            <a
+              className="mt-2 block break-all text-lg font-semibold text-emerald-700 underline-offset-4 hover:underline"
+              href={project.githubUrl}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {project.githubUrl}
+            </a>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col justify-between gap-2 md:flex-row md:items-center">
+            <div>
+              <h2 className="text-2xl font-semibold">README preview</h2>
+              <p className="mt-2 text-sm text-zinc-600">
+                The full README is stored locally after analysis.
+              </p>
+            </div>
+            <p className="text-sm text-zinc-500">
+              {project.readmeText
+                ? `${formatNumber(project.readmeText.length)} characters stored`
+                : "Not fetched yet"}
+            </p>
+          </div>
+
+          {readmePreview ? (
+            <pre className="mt-5 max-h-[420px] overflow-auto rounded-md border border-zinc-200 bg-zinc-50 p-4 text-sm leading-6 text-zinc-800 whitespace-pre-wrap">
+              {readmePreview}
+            </pre>
+          ) : (
+            <p className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+              No README text has been stored yet. Use Analyze project to fetch
+              the README and extract simple signals.
+            </p>
+          )}
+        </section>
+
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
+          <h2 className="text-2xl font-semibold">Rule-based signals</h2>
+          <p className="mt-2 text-sm text-zinc-600">
+            These are simple checks for now, not LLM analysis.
+          </p>
+
+          {project.signals.length > 0 ? (
+            <ul className="mt-5 grid gap-3 md:grid-cols-2">
+              {project.signals.map((signal) => {
+                const matched = (signal.score ?? 0) > 0;
+
+                return (
+                  <li
+                    className="rounded-lg border border-zinc-200 bg-stone-50 p-4"
+                    key={signal.id}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="text-base font-semibold">
+                        {signalLabels[signal.kind] ?? signal.kind}
+                      </h3>
+                      <span
+                        className={`rounded-md border px-2 py-1 text-xs font-medium ${
+                          matched
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : "border-zinc-200 bg-white text-zinc-600"
+                        }`}
+                      >
+                        {matched ? "Yes" : "No"}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-sm leading-6 text-zinc-700">
+                      {signal.summary}
+                    </p>
+                    {signal.evidence ? (
+                      <p className="mt-3 text-xs leading-5 text-zinc-500">
+                        Evidence: {signal.evidence}
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+              No rule-based signals are stored yet. Run Analyze project to
+              create them.
+            </p>
+          )}
+        </section>
+      </section>
+    </main>
+  );
+}
