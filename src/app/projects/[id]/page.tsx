@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 
-import { analyzeProject } from "@/app/projects/[id]/actions";
+import {
+  analyzeProject,
+  saveQualificationRun,
+} from "@/app/projects/[id]/actions";
 import { AnalyzeButton } from "@/app/projects/[id]/AnalyzeButton";
 import { simpleSignalKinds } from "@/lib/project-analysis";
 import { calculateQualificationScores } from "@/lib/qualification-scoring";
@@ -30,6 +33,15 @@ type ProjectPageProps = {
   }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+type ReasoningKey =
+  | "fitScore"
+  | "momentumScore"
+  | "painScore"
+  | "contactabilityScore"
+  | "respectRiskScore";
+
+type SavedReasoning = Partial<Record<ReasoningKey, string>>;
 
 function getSingleParam(
   searchParams: Record<string, string | string[] | undefined>,
@@ -76,6 +88,20 @@ function getHomepageUrlFromSignals(
   return evidence;
 }
 
+function parseSavedReasoning(reasoning: string): SavedReasoning {
+  try {
+    const parsed = JSON.parse(reasoning) as unknown;
+
+    if (!parsed || typeof parsed !== "object") {
+      return {};
+    }
+
+    return parsed as SavedReasoning;
+  } catch {
+    return {};
+  }
+}
+
 async function getProject(projectId: string) {
   await connection();
 
@@ -94,6 +120,12 @@ async function getProject(projectId: string) {
           createdAt: "desc",
         },
       },
+      qualificationRuns: {
+        orderBy: {
+          createdAt: "desc",
+        },
+        take: 1,
+      },
     },
   });
 }
@@ -101,14 +133,24 @@ async function getProject(projectId: string) {
 function Notice({
   analyzed,
   error,
+  qualificationSaved,
 }: {
   analyzed?: string;
   error?: string;
+  qualificationSaved?: string;
 }) {
   if (analyzed) {
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
         Project analyzed. README text and rule-based signals were saved.
+      </div>
+    );
+  }
+
+  if (qualificationSaved) {
+    return (
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        Qualification run saved.
       </div>
     );
   }
@@ -145,6 +187,10 @@ export default async function ProjectPage({
   );
   const analyzed = getSingleParam(resolvedSearchParams, "analyzed");
   const error = getSingleParam(resolvedSearchParams, "error");
+  const qualificationSaved = getSingleParam(
+    resolvedSearchParams,
+    "qualificationSaved",
+  );
   const homepageUrl = getHomepageUrlFromSignals(project.signals);
   const qualificationScores = calculateQualificationScores({
     project: {
@@ -196,6 +242,44 @@ export default async function ProjectPage({
       reasoning: qualificationScores.reasoning.respectRiskScore,
     },
   ];
+  const latestQualificationRun = project.qualificationRuns[0] ?? null;
+  const latestRunReasoning = latestQualificationRun
+    ? parseSavedReasoning(latestQualificationRun.reasoning)
+    : {};
+  const latestRunScoreCards = latestQualificationRun
+    ? [
+        {
+          label: "Fit",
+          score: latestQualificationRun.fitScore,
+          reasoning: latestRunReasoning.fitScore ?? latestQualificationRun.summary,
+        },
+        {
+          label: "Momentum",
+          score: latestQualificationRun.momentumScore,
+          reasoning:
+            latestRunReasoning.momentumScore ?? latestQualificationRun.summary,
+        },
+        {
+          label: "Pain",
+          score: latestQualificationRun.painScore,
+          reasoning: latestRunReasoning.painScore ?? latestQualificationRun.summary,
+        },
+        {
+          label: "Contactability",
+          score: latestQualificationRun.contactabilityScore,
+          reasoning:
+            latestRunReasoning.contactabilityScore ??
+            latestQualificationRun.summary,
+        },
+        {
+          label: "Respect risk",
+          score: latestQualificationRun.respectRiskScore,
+          reasoning:
+            latestRunReasoning.respectRiskScore ??
+            latestQualificationRun.summary,
+        },
+      ]
+    : [];
 
   return (
     <main className="min-h-screen bg-stone-50 text-zinc-950">
@@ -243,7 +327,11 @@ export default async function ProjectPage({
       </section>
 
       <section className="mx-auto grid w-full max-w-6xl gap-6 px-5 py-8 sm:px-8 lg:px-10">
-        <Notice analyzed={analyzed} error={error} />
+        <Notice
+          analyzed={analyzed}
+          error={error}
+          qualificationSaved={qualificationSaved}
+        />
 
         <section className="grid gap-4 rounded-lg border border-zinc-200 bg-white p-5 shadow-sm md:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -294,7 +382,23 @@ export default async function ProjectPage({
         </section>
 
         <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
-          <h2 className="text-2xl font-semibold">Qualification scores</h2>
+          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+            <div>
+              <h2 className="text-2xl font-semibold">Qualification scores</h2>
+              <p className="mt-2 text-sm text-zinc-600">
+                These are calculated live from saved project data and signals.
+              </p>
+            </div>
+            <form action={saveQualificationRun}>
+              <input name="projectId" type="hidden" value={project.id} />
+              <button
+                className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                type="submit"
+              >
+                Save qualification run
+              </button>
+            </form>
+          </div>
           <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-5">
             {scoreCards.map((scoreCard) => (
               <div
@@ -313,6 +417,61 @@ export default async function ProjectPage({
               </div>
             ))}
           </div>
+        </section>
+
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
+          <h2 className="text-2xl font-semibold">
+            Latest saved qualification run
+          </h2>
+
+          {latestQualificationRun ? (
+            <>
+              <div className="mt-4 grid gap-4 md:grid-cols-3">
+                <div>
+                  <p className="text-sm font-medium text-zinc-500">Saved</p>
+                  <p className="mt-2 text-lg font-semibold">
+                    {formatDate(latestQualificationRun.createdAt)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-zinc-500">Status</p>
+                  <p className="mt-2 text-lg font-semibold">
+                    {latestQualificationRun.status}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-zinc-500">
+                    Overall score
+                  </p>
+                  <p className="mt-2 text-lg font-semibold">
+                    {latestQualificationRun.overallScore}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+                {latestRunScoreCards.map((scoreCard) => (
+                  <div
+                    className="rounded-lg border border-zinc-200 bg-stone-50 p-4"
+                    key={scoreCard.label}
+                  >
+                    <p className="text-sm font-medium text-zinc-500">
+                      {scoreCard.label}
+                    </p>
+                    <p className="mt-2 text-3xl font-semibold">
+                      {scoreCard.score}
+                    </p>
+                    <p className="mt-3 text-sm leading-6 text-zinc-700">
+                      {scoreCard.reasoning}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+              No qualification run has been saved yet.
+            </p>
+          )}
         </section>
 
         <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">

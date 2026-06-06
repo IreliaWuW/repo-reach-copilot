@@ -10,10 +10,56 @@ import {
   fetchGitHubRepositoryDetails,
   simpleSignalKinds,
 } from "@/lib/project-analysis";
+import { calculateQualificationScores } from "@/lib/qualification-scoring";
 import { prisma } from "@/lib/prisma";
 
-function getProjectPath(projectId: string, status: "analyzed" | "error") {
+function getProjectPath(
+  projectId: string,
+  status: "analyzed" | "error" | "qualificationSaved",
+) {
   return `/projects/${projectId}?${status}=1`;
+}
+
+function getHomepageUrlFromSignals(
+  signals: Array<{ evidence: string | null; kind: string; score: number | null }>,
+) {
+  const homepageSignal = signals.find(
+    (signal) => signal.kind === "HAS_HOMEPAGE" && (signal.score ?? 0) > 0,
+  );
+  const evidence = homepageSignal?.evidence?.trim();
+
+  if (!evidence || !evidence.startsWith("http")) {
+    return null;
+  }
+
+  return evidence;
+}
+
+function calculateOverallScore(scores: {
+  contactabilityScore: number;
+  fitScore: number;
+  momentumScore: number;
+  painScore: number;
+  respectRiskScore: number;
+}) {
+  return Math.round(
+    (scores.fitScore +
+      scores.momentumScore +
+      scores.painScore +
+      scores.contactabilityScore +
+      (100 - scores.respectRiskScore)) /
+      5,
+  );
+}
+
+function buildQualificationSummary(scores: {
+  contactabilityScore: number;
+  fitScore: number;
+  momentumScore: number;
+  painScore: number;
+  respectRiskScore: number;
+}) {
+  return `Fit ${scores.fitScore}, momentum ${scores.momentumScore}, pain ${scores.painScore}, contactability ${scores.contactabilityScore}, respect risk ${scores.respectRiskScore}.`;
 }
 
 export async function analyzeProject(formData: FormData) {
@@ -94,6 +140,85 @@ export async function analyzeProject(formData: FormData) {
     }
   } catch (error) {
     console.error("Project analysis failed:", error);
+  }
+
+  redirect(redirectPath);
+}
+
+export async function saveQualificationRun(formData: FormData) {
+  const projectId = formData.get("projectId");
+
+  if (typeof projectId !== "string" || !projectId) {
+    redirect("/");
+  }
+
+  let redirectPath = getProjectPath(projectId, "error");
+
+  try {
+    const project = await prisma.project.findUnique({
+      where: {
+        id: projectId,
+      },
+      include: {
+        signals: {
+          where: {
+            kind: {
+              in: simpleSignalKinds,
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+      },
+    });
+
+    if (!project) {
+      redirectPath = "/";
+    } else {
+      const scores = calculateQualificationScores({
+        project: {
+          name: project.name,
+          owner: project.owner,
+          description: project.description,
+          stars: project.stars,
+          forks: project.forks,
+          language: project.primaryLanguage,
+          lastPushedAt: project.lastPushedAt,
+          openIssues: project.openIssues,
+          homepageUrl: getHomepageUrlFromSignals(project.signals),
+          repoUrl: project.githubUrl,
+        },
+        readmeText: project.readmeText,
+        signals: project.signals.map((signal) => ({
+          label: signal.kind,
+          text: signal.summary,
+          value: signal.evidence ?? "",
+        })),
+      });
+      const isQualified =
+        scores.fitScore >= 60 && scores.respectRiskScore <= 50;
+
+      await prisma.qualificationRun.create({
+        data: {
+          projectId: project.id,
+          fitScore: scores.fitScore,
+          momentumScore: scores.momentumScore,
+          painScore: scores.painScore,
+          contactabilityScore: scores.contactabilityScore,
+          respectRiskScore: scores.respectRiskScore,
+          overallScore: calculateOverallScore(scores),
+          status: isQualified ? "QUALIFIED" : "NEEDS_REVIEW",
+          summary: buildQualificationSummary(scores),
+          reasoning: JSON.stringify(scores.reasoning),
+        },
+      });
+
+      revalidatePath(`/projects/${project.id}`);
+      redirectPath = getProjectPath(project.id, "qualificationSaved");
+    }
+  } catch (error) {
+    console.error("Qualification run save failed:", error);
   }
 
   redirect(redirectPath);

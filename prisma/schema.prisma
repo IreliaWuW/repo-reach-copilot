@@ -119,6 +119,7 @@ model QualificationRun {
   overallScore        Int
   status              QualificationStatus @default(NEEDS_REVIEW)
   summary             String
+  reasoning           String              @default("{}")
   createdAt           DateTime            @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
