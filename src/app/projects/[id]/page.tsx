@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { analyzeProject } from "@/app/projects/[id]/actions";
 import { AnalyzeButton } from "@/app/projects/[id]/AnalyzeButton";
 import { simpleSignalKinds } from "@/lib/project-analysis";
+import { calculateQualificationScores } from "@/lib/qualification-scoring";
 import { prisma } from "@/lib/prisma";
 
 const numberFormatter = new Intl.NumberFormat("en-US");
@@ -58,6 +59,21 @@ function getReadmePreview(readmeText: string | null, readmeExcerpt: string | nul
   }
 
   return text.trim().slice(0, 2400);
+}
+
+function getHomepageUrlFromSignals(
+  signals: Array<{ evidence: string | null; kind: string; score: number | null }>,
+) {
+  const homepageSignal = signals.find(
+    (signal) => signal.kind === "HAS_HOMEPAGE" && (signal.score ?? 0) > 0,
+  );
+  const evidence = homepageSignal?.evidence?.trim();
+
+  if (!evidence || !evidence.startsWith("http")) {
+    return null;
+  }
+
+  return evidence;
 }
 
 async function getProject(projectId: string) {
@@ -129,6 +145,57 @@ export default async function ProjectPage({
   );
   const analyzed = getSingleParam(resolvedSearchParams, "analyzed");
   const error = getSingleParam(resolvedSearchParams, "error");
+  const homepageUrl = getHomepageUrlFromSignals(project.signals);
+  const qualificationScores = calculateQualificationScores({
+    project: {
+      name: project.name,
+      owner: project.owner,
+      description: project.description,
+      stars: project.stars,
+      forks: project.forks,
+      language: project.primaryLanguage,
+      lastPushedAt: project.lastPushedAt,
+      openIssues: project.openIssues,
+      homepageUrl,
+      repoUrl: project.githubUrl,
+    },
+    readmeText: project.readmeText,
+    signals: project.signals.map((signal) => ({
+      label: signal.kind,
+      text: signal.summary,
+      value: signal.evidence ?? "",
+    })),
+  });
+  const isQualified =
+    qualificationScores.fitScore >= 60 &&
+    qualificationScores.respectRiskScore <= 50;
+  const scoreCards = [
+    {
+      label: "Fit",
+      score: qualificationScores.fitScore,
+      reasoning: qualificationScores.reasoning.fitScore,
+    },
+    {
+      label: "Momentum",
+      score: qualificationScores.momentumScore,
+      reasoning: qualificationScores.reasoning.momentumScore,
+    },
+    {
+      label: "Pain",
+      score: qualificationScores.painScore,
+      reasoning: qualificationScores.reasoning.painScore,
+    },
+    {
+      label: "Contactability",
+      score: qualificationScores.contactabilityScore,
+      reasoning: qualificationScores.reasoning.contactabilityScore,
+    },
+    {
+      label: "Respect risk",
+      score: qualificationScores.respectRiskScore,
+      reasoning: qualificationScores.reasoning.respectRiskScore,
+    },
+  ];
 
   return (
     <main className="min-h-screen bg-stone-50 text-zinc-950">
@@ -154,7 +221,14 @@ export default async function ProjectPage({
               <p className="text-sm font-medium text-emerald-700">
                 Saved project
               </p>
-              <h1 className="mt-2 text-4xl font-semibold">{project.name}</h1>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <h1 className="text-4xl font-semibold">{project.name}</h1>
+                {isQualified ? (
+                  <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">
+                    Qualified
+                  </span>
+                ) : null}
+              </div>
               <p className="mt-3 max-w-3xl text-base leading-7 text-zinc-600">
                 {project.description ?? "No description captured yet."}
               </p>
@@ -216,6 +290,28 @@ export default async function ProjectPage({
             >
               {project.githubUrl}
             </a>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
+          <h2 className="text-2xl font-semibold">Qualification scores</h2>
+          <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+            {scoreCards.map((scoreCard) => (
+              <div
+                className="rounded-lg border border-zinc-200 bg-stone-50 p-4"
+                key={scoreCard.label}
+              >
+                <p className="text-sm font-medium text-zinc-500">
+                  {scoreCard.label}
+                </p>
+                <p className="mt-2 text-3xl font-semibold">
+                  {scoreCard.score}
+                </p>
+                <p className="mt-3 text-sm leading-6 text-zinc-700">
+                  {scoreCard.reasoning}
+                </p>
+              </div>
+            ))}
           </div>
         </section>
 
