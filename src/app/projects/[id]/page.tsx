@@ -10,6 +10,7 @@ import {
   saveQualificationRun,
 } from "@/app/projects/[id]/actions";
 import { AnalyzeButton } from "@/app/projects/[id]/AnalyzeButton";
+import { runMessageQualityGate } from "@/lib/message-quality-gate";
 import { simpleSignalKinds } from "@/lib/project-analysis";
 import { calculateQualificationScores } from "@/lib/qualification-scoring";
 import { prisma } from "@/lib/prisma";
@@ -152,6 +153,7 @@ async function getProject(projectId: string) {
 
 function Notice({
   analyzed,
+  approvalBlocked,
   draftApproved,
   draftGenerated,
   draftRejected,
@@ -159,6 +161,7 @@ function Notice({
   qualificationSaved,
 }: {
   analyzed?: string;
+  approvalBlocked?: string;
   draftApproved?: string;
   draftGenerated?: string;
   draftRejected?: string;
@@ -177,6 +180,15 @@ function Notice({
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
         Qualification run saved.
+      </div>
+    );
+  }
+
+  if (approvalBlocked) {
+    return (
+      <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+        Approval blocked. The draft needs a quality score of at least 75; the
+        reasons are shown beside the draft below.
       </div>
     );
   }
@@ -236,6 +248,10 @@ export default async function ProjectPage({
     project.readmeExcerpt,
   );
   const analyzed = getSingleParam(resolvedSearchParams, "analyzed");
+  const approvalBlocked = getSingleParam(
+    resolvedSearchParams,
+    "approvalBlocked",
+  );
   const draftApproved = getSingleParam(resolvedSearchParams, "draftApproved");
   const draftGenerated = getSingleParam(resolvedSearchParams, "draftGenerated");
   const draftRejected = getSingleParam(resolvedSearchParams, "draftRejected");
@@ -333,6 +349,33 @@ export default async function ProjectPage({
         },
       ]
     : [];
+  const draftQualityProject = {
+    name: project.name,
+    owner: project.owner,
+    repoName: project.repoName,
+    description: project.description,
+    stars: project.stars,
+    forks: project.forks,
+    openIssues: project.openIssues,
+    primaryLanguage: project.primaryLanguage,
+    githubUrl: project.githubUrl,
+  };
+  const draftQualitySignals = project.signals.map((signal) => ({
+    evidence: signal.evidence,
+    score: signal.score,
+    summary: signal.summary,
+  }));
+  const draftsWithQuality = project.outreachDrafts.map((draft) => ({
+    draft,
+    approvalBlocked: approvalBlocked === draft.id,
+    qualityGate: runMessageQualityGate({
+      subject: draft.subject,
+      body: draft.body,
+      project: draftQualityProject,
+      signals: draftQualitySignals,
+      isFirstMessage: true,
+    }),
+  }));
 
   return (
     <main className="min-h-screen bg-stone-50 text-zinc-950">
@@ -382,6 +425,7 @@ export default async function ProjectPage({
       <section className="mx-auto grid w-full max-w-6xl gap-6 px-5 py-8 sm:px-8 lg:px-10">
         <Notice
           analyzed={analyzed}
+          approvalBlocked={approvalBlocked}
           draftApproved={draftApproved}
           draftGenerated={draftGenerated}
           draftRejected={draftRejected}
@@ -549,11 +593,15 @@ export default async function ProjectPage({
             </form>
           </div>
 
-          {project.outreachDrafts.length > 0 ? (
+          {draftsWithQuality.length > 0 ? (
             <ul className="mt-5 grid gap-4">
-              {project.outreachDrafts.map((draft) => (
+              {draftsWithQuality.map(({ approvalBlocked, draft, qualityGate }) => (
                 <li
-                  className="rounded-lg border border-zinc-200 bg-stone-50 p-4"
+                  className={`rounded-lg border p-4 ${
+                    approvalBlocked
+                      ? "border-rose-200 bg-rose-50"
+                      : "border-zinc-200 bg-stone-50"
+                  }`}
                   key={draft.id}
                 >
                   <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
@@ -607,6 +655,55 @@ export default async function ProjectPage({
                   <pre className="mt-4 whitespace-pre-wrap rounded-md border border-zinc-200 bg-white p-4 text-sm leading-6 text-zinc-800">
                     {draft.body}
                   </pre>
+                  <div className="mt-4 rounded-md border border-zinc-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-zinc-500">
+                          Message quality gate
+                        </p>
+                        <p className="mt-1 text-2xl font-semibold">
+                          {qualityGate.qualityScore}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-md border px-2 py-1 text-xs font-semibold ${
+                          qualityGate.passed
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : "border-rose-200 bg-rose-50 text-rose-800"
+                        }`}
+                      >
+                        {qualityGate.passed ? "Passed" : "Blocked"}
+                      </span>
+                    </div>
+
+                    {qualityGate.problems.length > 0 ? (
+                      <div className="mt-4">
+                        <p className="text-sm font-semibold text-rose-900">
+                          Problems
+                        </p>
+                        <ul className="mt-2 grid gap-2 text-sm leading-6 text-rose-900">
+                          {qualityGate.problems.map((problem) => (
+                            <li key={problem}>{problem}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : (
+                      <p className="mt-4 text-sm leading-6 text-emerald-800">
+                        No blocking quality problems found.
+                      </p>
+                    )}
+
+                    <div className="mt-4">
+                      <p className="text-sm font-semibold text-zinc-700">
+                        Suggested edits and reminders
+                      </p>
+                      <ul className="mt-2 grid gap-2 text-sm leading-6 text-zinc-600">
+                        {qualityGate.suggestedEdits.map((suggestion) => (
+                          <li key={suggestion}>{suggestion}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                 </li>
               ))}
             </ul>

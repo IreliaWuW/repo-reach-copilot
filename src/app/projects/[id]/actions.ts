@@ -10,6 +10,7 @@ import {
   fetchGitHubRepositoryDetails,
   simpleSignalKinds,
 } from "@/lib/project-analysis";
+import { runMessageQualityGate } from "@/lib/message-quality-gate";
 import { calculateQualificationScores } from "@/lib/qualification-scoring";
 import { prisma } from "@/lib/prisma";
 
@@ -17,6 +18,7 @@ function getProjectPath(
   projectId: string,
   status:
     | "analyzed"
+    | "approvalBlocked"
     | "draftApproved"
     | "draftGenerated"
     | "draftRejected"
@@ -315,23 +317,80 @@ async function updateOutreachDraftStatus(
   }
 
   let redirectPath = getProjectPath(projectId, "error");
+  let shouldUpdateDraft = true;
 
   try {
-    await prisma.outreachDraft.updateMany({
-      where: {
-        id: draftId,
-        projectId,
-      },
-      data: {
-        status,
-      },
-    });
+    if (status === "APPROVED") {
+      const draft = await prisma.outreachDraft.findFirst({
+        where: {
+          id: draftId,
+          projectId,
+        },
+        include: {
+          project: {
+            include: {
+              signals: {
+                where: {
+                  kind: {
+                    in: simpleSignalKinds,
+                  },
+                },
+                orderBy: {
+                  createdAt: "desc",
+                },
+              },
+            },
+          },
+        },
+      });
 
-    revalidatePath(`/projects/${projectId}`);
-    redirectPath = getProjectPath(
-      projectId,
-      status === "APPROVED" ? "draftApproved" : "draftRejected",
-    );
+      if (!draft) {
+        redirectPath = "/";
+        shouldUpdateDraft = false;
+      } else {
+        const qualityGate = runMessageQualityGate({
+          subject: draft.subject,
+          body: draft.body,
+          project: {
+            name: draft.project.name,
+            owner: draft.project.owner,
+            repoName: draft.project.repoName,
+            description: draft.project.description,
+            stars: draft.project.stars,
+            forks: draft.project.forks,
+            openIssues: draft.project.openIssues,
+            primaryLanguage: draft.project.primaryLanguage,
+            githubUrl: draft.project.githubUrl,
+          },
+          signals: draft.project.signals,
+          isFirstMessage: true,
+        });
+
+        if (qualityGate.qualityScore < 75) {
+          revalidatePath(`/projects/${projectId}`);
+          redirectPath = `/projects/${projectId}?approvalBlocked=${draftId}`;
+          shouldUpdateDraft = false;
+        }
+      }
+    }
+
+    if (shouldUpdateDraft) {
+      await prisma.outreachDraft.updateMany({
+        where: {
+          id: draftId,
+          projectId,
+        },
+        data: {
+          status,
+        },
+      });
+
+      revalidatePath(`/projects/${projectId}`);
+      redirectPath = getProjectPath(
+        projectId,
+        status === "APPROVED" ? "draftApproved" : "draftRejected",
+      );
+    }
   } catch (error) {
     console.error("Outreach draft status update failed:", error);
   }
