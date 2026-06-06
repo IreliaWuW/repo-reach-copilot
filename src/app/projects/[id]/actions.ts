@@ -15,7 +15,13 @@ import { prisma } from "@/lib/prisma";
 
 function getProjectPath(
   projectId: string,
-  status: "analyzed" | "error" | "qualificationSaved",
+  status:
+    | "analyzed"
+    | "draftApproved"
+    | "draftGenerated"
+    | "draftRejected"
+    | "error"
+    | "qualificationSaved",
 ) {
   return `/projects/${projectId}?${status}=1`;
 }
@@ -60,6 +66,78 @@ function buildQualificationSummary(scores: {
   respectRiskScore: number;
 }) {
   return `Fit ${scores.fitScore}, momentum ${scores.momentumScore}, pain ${scores.painScore}, contactability ${scores.contactabilityScore}, respect risk ${scores.respectRiskScore}.`;
+}
+
+function getCleanEvidence(signal: { evidence: string | null; summary: string }) {
+  const evidence = signal.evidence?.replace(/\s+/g, " ").trim();
+
+  if (
+    evidence &&
+    !evidence.toLowerCase().startsWith("checked ") &&
+    evidence.length <= 180
+  ) {
+    return evidence;
+  }
+
+  return signal.summary.replace(/\s+/g, " ").trim();
+}
+
+function getBestDraftEvidence(
+  signals: Array<{
+    evidence: string | null;
+    kind: string;
+    score: number | null;
+    summary: string;
+  }>,
+  fallback: string | null,
+) {
+  const matchedSignal = signals.find((signal) => (signal.score ?? 0) > 0);
+
+  if (matchedSignal) {
+    return getCleanEvidence(matchedSignal);
+  }
+
+  return fallback?.replace(/\s+/g, " ").trim() || "the repository has public project details on GitHub";
+}
+
+function generateOutreachDraftText(project: {
+  description: string | null;
+  forks: number;
+  name: string;
+  openIssues: number;
+  owner: string;
+  primaryLanguage: string | null;
+  repoName: string;
+  stars: number;
+}, evidence: string, scores: {
+  contactabilityScore: number;
+  fitScore: number;
+  respectRiskScore: number;
+}) {
+  const languageDetail = project.primaryLanguage
+    ? `${project.primaryLanguage} repo`
+    : "public repo";
+  const repoDetail = `${project.name} is a ${languageDetail} with ${project.stars} stars, ${project.forks} forks, and ${project.openIssues} open issues.`;
+  const cautionLine =
+    scores.respectRiskScore > 50
+      ? "I wanted to keep this especially low-pressure because the repo may need careful, respectful timing."
+      : "I wanted to keep this short and specific.";
+
+  return {
+    subject: `Small idea after reading ${project.repoName}`,
+    body: `Hi ${project.owner} maintainers,
+
+I was reading through ${project.repoName}. ${repoDetail}
+
+One specific thing that stood out: ${evidence}
+
+${cautionLine} Based on that, I wondered if a short note about improving the contributor or maintainer handoff around that point would be useful.
+
+Would you be open to me sending one concrete idea for you to accept, ignore, or adapt?
+
+If this kind of outreach is not welcome, just reply "no thanks" and I will not follow up.`,
+    summary: `Draft references ${project.repoName}, fit ${scores.fitScore}, contactability ${scores.contactabilityScore}, and respect risk ${scores.respectRiskScore}.`,
+  };
 }
 
 export async function analyzeProject(formData: FormData) {
@@ -143,6 +221,130 @@ export async function analyzeProject(formData: FormData) {
   }
 
   redirect(redirectPath);
+}
+
+export async function generateOutreachDraft(formData: FormData) {
+  const projectId = formData.get("projectId");
+
+  if (typeof projectId !== "string" || !projectId) {
+    redirect("/");
+  }
+
+  let redirectPath = getProjectPath(projectId, "error");
+
+  try {
+    const project = await prisma.project.findUnique({
+      where: {
+        id: projectId,
+      },
+      include: {
+        signals: {
+          where: {
+            kind: {
+              in: simpleSignalKinds,
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+      },
+    });
+
+    if (!project) {
+      redirectPath = "/";
+    } else {
+      const scores = calculateQualificationScores({
+        project: {
+          name: project.name,
+          owner: project.owner,
+          description: project.description,
+          stars: project.stars,
+          forks: project.forks,
+          language: project.primaryLanguage,
+          lastPushedAt: project.lastPushedAt,
+          openIssues: project.openIssues,
+          homepageUrl: getHomepageUrlFromSignals(project.signals),
+          repoUrl: project.githubUrl,
+        },
+        readmeText: project.readmeText,
+        signals: project.signals.map((signal) => ({
+          label: signal.kind,
+          text: signal.summary,
+          value: signal.evidence ?? "",
+        })),
+      });
+      const evidence = getBestDraftEvidence(project.signals, project.description);
+      const draft = generateOutreachDraftText(project, evidence, scores);
+
+      await prisma.outreachDraft.create({
+        data: {
+          projectId: project.id,
+          subject: draft.subject,
+          body: draft.body,
+          status: "DRAFT",
+          recipientName: `${project.owner} maintainers`,
+          recipientEmail: null,
+        },
+      });
+
+      revalidatePath(`/projects/${project.id}`);
+      redirectPath = getProjectPath(project.id, "draftGenerated");
+    }
+  } catch (error) {
+    console.error("Outreach draft generation failed:", error);
+  }
+
+  redirect(redirectPath);
+}
+
+async function updateOutreachDraftStatus(
+  formData: FormData,
+  status: "APPROVED" | "REJECTED",
+) {
+  const projectId = formData.get("projectId");
+  const draftId = formData.get("draftId");
+
+  if (
+    typeof projectId !== "string" ||
+    !projectId ||
+    typeof draftId !== "string" ||
+    !draftId
+  ) {
+    redirect("/");
+  }
+
+  let redirectPath = getProjectPath(projectId, "error");
+
+  try {
+    await prisma.outreachDraft.updateMany({
+      where: {
+        id: draftId,
+        projectId,
+      },
+      data: {
+        status,
+      },
+    });
+
+    revalidatePath(`/projects/${projectId}`);
+    redirectPath = getProjectPath(
+      projectId,
+      status === "APPROVED" ? "draftApproved" : "draftRejected",
+    );
+  } catch (error) {
+    console.error("Outreach draft status update failed:", error);
+  }
+
+  redirect(redirectPath);
+}
+
+export async function approveOutreachDraft(formData: FormData) {
+  await updateOutreachDraftStatus(formData, "APPROVED");
+}
+
+export async function rejectOutreachDraft(formData: FormData) {
+  await updateOutreachDraftStatus(formData, "REJECTED");
 }
 
 export async function saveQualificationRun(formData: FormData) {

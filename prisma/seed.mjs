@@ -64,7 +64,7 @@ const demoProjects = [
         subject: "Idea inspired by Orbit Board's stale handoff workflow",
         body:
           "Hi team,\n\nI noticed Orbit Board calls out stale handoffs and GitHub issue sync in the README. That seems like a thoughtful place to reduce coordination drag without adding another heavy workflow.\n\nWould it be useful if I shared a short idea around turning those signals into reviewer-friendly outreach notes?\n\nNo worries if this is not a priority.",
-        status: "NEEDS_REVIEW",
+        status: "draft",
         recipientName: "Orbit Board maintainers",
         recipientEmail: null,
       },

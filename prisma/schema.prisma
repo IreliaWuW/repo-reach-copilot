@@ -47,9 +47,10 @@ enum SignalKind {
 
 /// Draft state stays review-first. There is no auto-send in this MVP.
 enum DraftStatus {
-  NEEDS_REVIEW
-  APPROVED
-  REJECTED
+  DRAFT         @map("draft")
+  APPROVED      @map("approved")
+  REJECTED      @map("rejected")
+  SENT_MANUALLY @map("sent_manually")
 }
 
 /// Manual events that describe where a project is in the outreach pipeline.
@@ -133,7 +134,7 @@ model OutreachDraft {
   projectId      String
   subject        String
   body           String
-  status         DraftStatus @default(NEEDS_REVIEW)
+  status         DraftStatus @default(DRAFT)
   recipientName  String?
   recipientEmail String?
   createdAt      DateTime    @default(now())

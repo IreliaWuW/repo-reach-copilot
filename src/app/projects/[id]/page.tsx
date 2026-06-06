@@ -4,6 +4,9 @@ import { connection } from "next/server";
 
 import {
   analyzeProject,
+  approveOutreachDraft,
+  generateOutreachDraft,
+  rejectOutreachDraft,
   saveQualificationRun,
 } from "@/app/projects/[id]/actions";
 import { AnalyzeButton } from "@/app/projects/[id]/AnalyzeButton";
@@ -61,6 +64,17 @@ function formatDate(value: Date | null) {
   }
 
   return dateFormatter.format(value);
+}
+
+function formatDraftStatus(status: string) {
+  const labels: Record<string, string> = {
+    DRAFT: "draft",
+    APPROVED: "approved",
+    REJECTED: "rejected",
+    SENT_MANUALLY: "sent_manually",
+  };
+
+  return labels[status] ?? status.toLowerCase();
 }
 
 function getReadmePreview(readmeText: string | null, readmeExcerpt: string | null) {
@@ -126,16 +140,28 @@ async function getProject(projectId: string) {
         },
         take: 1,
       },
+      outreachDrafts: {
+        orderBy: {
+          createdAt: "desc",
+        },
+        take: 5,
+      },
     },
   });
 }
 
 function Notice({
   analyzed,
+  draftApproved,
+  draftGenerated,
+  draftRejected,
   error,
   qualificationSaved,
 }: {
   analyzed?: string;
+  draftApproved?: string;
+  draftGenerated?: string;
+  draftRejected?: string;
   error?: string;
   qualificationSaved?: string;
 }) {
@@ -151,6 +177,30 @@ function Notice({
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
         Qualification run saved.
+      </div>
+    );
+  }
+
+  if (draftGenerated) {
+    return (
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        Outreach draft generated and saved for manual review.
+      </div>
+    );
+  }
+
+  if (draftApproved) {
+    return (
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        Outreach draft approved.
+      </div>
+    );
+  }
+
+  if (draftRejected) {
+    return (
+      <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700">
+        Outreach draft rejected.
       </div>
     );
   }
@@ -186,6 +236,9 @@ export default async function ProjectPage({
     project.readmeExcerpt,
   );
   const analyzed = getSingleParam(resolvedSearchParams, "analyzed");
+  const draftApproved = getSingleParam(resolvedSearchParams, "draftApproved");
+  const draftGenerated = getSingleParam(resolvedSearchParams, "draftGenerated");
+  const draftRejected = getSingleParam(resolvedSearchParams, "draftRejected");
   const error = getSingleParam(resolvedSearchParams, "error");
   const qualificationSaved = getSingleParam(
     resolvedSearchParams,
@@ -329,6 +382,9 @@ export default async function ProjectPage({
       <section className="mx-auto grid w-full max-w-6xl gap-6 px-5 py-8 sm:px-8 lg:px-10">
         <Notice
           analyzed={analyzed}
+          draftApproved={draftApproved}
+          draftGenerated={draftGenerated}
+          draftRejected={draftRejected}
           error={error}
           qualificationSaved={qualificationSaved}
         />
@@ -470,6 +526,93 @@ export default async function ProjectPage({
           ) : (
             <p className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
               No qualification run has been saved yet.
+            </p>
+          )}
+        </section>
+
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+            <div>
+              <h2 className="text-2xl font-semibold">Outreach drafts</h2>
+              <p className="mt-2 text-sm text-zinc-600">
+                Drafts are generated locally from saved repo details and signals.
+              </p>
+            </div>
+            <form action={generateOutreachDraft}>
+              <input name="projectId" type="hidden" value={project.id} />
+              <button
+                className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                type="submit"
+              >
+                Generate outreach draft
+              </button>
+            </form>
+          </div>
+
+          {project.outreachDrafts.length > 0 ? (
+            <ul className="mt-5 grid gap-4">
+              {project.outreachDrafts.map((draft) => (
+                <li
+                  className="rounded-lg border border-zinc-200 bg-stone-50 p-4"
+                  key={draft.id}
+                >
+                  <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-semibold">
+                          {draft.subject}
+                        </h3>
+                        <span className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-zinc-600">
+                          {formatDraftStatus(draft.status)}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-sm text-zinc-500">
+                        Saved {formatDate(draft.createdAt)}
+                      </p>
+                    </div>
+
+                    {draft.status === "DRAFT" ? (
+                      <div className="flex gap-2">
+                        <form action={approveOutreachDraft}>
+                          <input
+                            name="projectId"
+                            type="hidden"
+                            value={project.id}
+                          />
+                          <input name="draftId" type="hidden" value={draft.id} />
+                          <button
+                            className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
+                            type="submit"
+                          >
+                            Approve
+                          </button>
+                        </form>
+                        <form action={rejectOutreachDraft}>
+                          <input
+                            name="projectId"
+                            type="hidden"
+                            value={project.id}
+                          />
+                          <input name="draftId" type="hidden" value={draft.id} />
+                          <button
+                            className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50"
+                            type="submit"
+                          >
+                            Reject
+                          </button>
+                        </form>
+                      </div>
+                    ) : null}
+                  </div>
+                  <pre className="mt-4 whitespace-pre-wrap rounded-md border border-zinc-200 bg-white p-4 text-sm leading-6 text-zinc-800">
+                    {draft.body}
+                  </pre>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+              No outreach drafts have been generated yet.
             </p>
           )}
         </section>
