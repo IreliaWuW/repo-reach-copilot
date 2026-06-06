@@ -117,7 +117,12 @@ export default async function Home() {
               </p>
             </div>
             <div className="rounded-lg border border-zinc-200 bg-stone-50 px-4 py-3 text-sm text-zinc-700">
-              Manual review MVP
+              <Link
+                className="font-medium text-emerald-700 underline-offset-4 hover:underline"
+                href="/analytics"
+              >
+                View analytics
+              </Link>
             </div>
           </div>
         </div>

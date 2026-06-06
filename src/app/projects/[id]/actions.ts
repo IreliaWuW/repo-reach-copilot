@@ -23,6 +23,7 @@ function getProjectPath(
     | "draftGenerated"
     | "draftRejected"
     | "error"
+    | "eventSaved"
     | "qualificationSaved",
 ) {
   return `/projects/${projectId}?${status}=1`;
@@ -279,7 +280,7 @@ export async function generateOutreachDraft(formData: FormData) {
       const evidence = getBestDraftEvidence(project.signals, project.description);
       const draft = generateOutreachDraftText(project, evidence, scores);
 
-      await prisma.outreachDraft.create({
+      const outreachDraft = await prisma.outreachDraft.create({
         data: {
           projectId: project.id,
           subject: draft.subject,
@@ -289,7 +290,17 @@ export async function generateOutreachDraft(formData: FormData) {
           recipientEmail: null,
         },
       });
+      await prisma.outreachEvent.create({
+        data: {
+          projectId: project.id,
+          draftId: outreachDraft.id,
+          type: "DRAFTED",
+          note: "Outreach draft generated.",
+        },
+      });
 
+      revalidatePath("/");
+      revalidatePath("/analytics");
       revalidatePath(`/projects/${project.id}`);
       redirectPath = getProjectPath(project.id, "draftGenerated");
     }
@@ -384,7 +395,20 @@ async function updateOutreachDraftStatus(
           status,
         },
       });
+      await prisma.outreachEvent.create({
+        data: {
+          projectId,
+          draftId,
+          type: status === "APPROVED" ? "APPROVED" : "NOTE",
+          note:
+            status === "APPROVED"
+              ? "Outreach draft approved."
+              : "Outreach draft rejected.",
+        },
+      });
 
+      revalidatePath("/");
+      revalidatePath("/analytics");
       revalidatePath(`/projects/${projectId}`);
       redirectPath = getProjectPath(
         projectId,
@@ -404,6 +428,112 @@ export async function approveOutreachDraft(formData: FormData) {
 
 export async function rejectOutreachDraft(formData: FormData) {
   await updateOutreachDraftStatus(formData, "REJECTED");
+}
+
+export async function recordOutreachEvent(formData: FormData) {
+  const projectId = formData.get("projectId");
+  const draftId = formData.get("draftId");
+  const eventAction = formData.get("eventAction");
+
+  if (typeof projectId !== "string" || !projectId) {
+    redirect("/");
+  }
+
+  let redirectPath = getProjectPath(projectId, "error");
+
+  try {
+    const draftIdValue = typeof draftId === "string" && draftId ? draftId : null;
+
+    if (eventAction === "sent") {
+      await prisma.$transaction([
+        prisma.outreachEvent.create({
+          data: {
+            projectId,
+            draftId: draftIdValue,
+            type: "SENT",
+            note: "Marked as manually sent.",
+          },
+        }),
+        ...(draftIdValue
+          ? [
+              prisma.outreachDraft.updateMany({
+                where: {
+                  id: draftIdValue,
+                  projectId,
+                },
+                data: {
+                  status: "SENT_MANUALLY",
+                },
+              }),
+            ]
+          : []),
+        prisma.project.update({
+          where: {
+            id: projectId,
+          },
+          data: {
+            stage: "SENT",
+          },
+        }),
+      ]);
+    } else if (eventAction === "replied") {
+      await prisma.$transaction([
+        prisma.outreachEvent.create({
+          data: {
+            projectId,
+            draftId: draftIdValue,
+            type: "REPLIED",
+            note: "Marked as replied.",
+          },
+        }),
+        prisma.project.update({
+          where: {
+            id: projectId,
+          },
+          data: {
+            stage: "REPLIED",
+          },
+        }),
+      ]);
+    } else if (eventAction === "notInterested") {
+      await prisma.outreachEvent.create({
+        data: {
+          projectId,
+          draftId: draftIdValue,
+          type: "NOTE",
+          note: "Marked as not interested.",
+        },
+      });
+    } else if (eventAction === "optOut") {
+      await prisma.$transaction([
+        prisma.outreachEvent.create({
+          data: {
+            projectId,
+            draftId: draftIdValue,
+            type: "OPTED_OUT",
+            note: "Marked as opt-out.",
+          },
+        }),
+        prisma.project.update({
+          where: {
+            id: projectId,
+          },
+          data: {
+            stage: "OPTED_OUT",
+          },
+        }),
+      ]);
+    }
+
+    revalidatePath("/");
+    revalidatePath("/analytics");
+    revalidatePath(`/projects/${projectId}`);
+    redirectPath = getProjectPath(projectId, "eventSaved");
+  } catch (error) {
+    console.error("Outreach event save failed:", error);
+  }
+
+  redirect(redirectPath);
 }
 
 export async function saveQualificationRun(formData: FormData) {

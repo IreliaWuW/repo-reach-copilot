@@ -6,6 +6,7 @@ import {
   analyzeProject,
   approveOutreachDraft,
   generateOutreachDraft,
+  recordOutreachEvent,
   rejectOutreachDraft,
   saveQualificationRun,
 } from "@/app/projects/[id]/actions";
@@ -158,6 +159,7 @@ function Notice({
   draftGenerated,
   draftRejected,
   error,
+  eventSaved,
   qualificationSaved,
 }: {
   analyzed?: string;
@@ -166,6 +168,7 @@ function Notice({
   draftGenerated?: string;
   draftRejected?: string;
   error?: string;
+  eventSaved?: string;
   qualificationSaved?: string;
 }) {
   if (analyzed) {
@@ -180,6 +183,14 @@ function Notice({
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
         Qualification run saved.
+      </div>
+    );
+  }
+
+  if (eventSaved) {
+    return (
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        Pipeline event saved.
       </div>
     );
   }
@@ -256,6 +267,7 @@ export default async function ProjectPage({
   const draftGenerated = getSingleParam(resolvedSearchParams, "draftGenerated");
   const draftRejected = getSingleParam(resolvedSearchParams, "draftRejected");
   const error = getSingleParam(resolvedSearchParams, "error");
+  const eventSaved = getSingleParam(resolvedSearchParams, "eventSaved");
   const qualificationSaved = getSingleParam(
     resolvedSearchParams,
     "qualificationSaved",
@@ -394,6 +406,12 @@ export default async function ProjectPage({
             >
               Search repositories
             </Link>
+            <Link
+              className="text-zinc-600 underline-offset-4 hover:text-emerald-700 hover:underline"
+              href="/analytics"
+            >
+              Analytics
+            </Link>
           </div>
 
           <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
@@ -430,6 +448,7 @@ export default async function ProjectPage({
           draftGenerated={draftGenerated}
           draftRejected={draftRejected}
           error={error}
+          eventSaved={eventSaved}
           qualificationSaved={qualificationSaved}
         />
 
@@ -655,6 +674,85 @@ export default async function ProjectPage({
                   <pre className="mt-4 whitespace-pre-wrap rounded-md border border-zinc-200 bg-white p-4 text-sm leading-6 text-zinc-800">
                     {draft.body}
                   </pre>
+                  <div className="mt-4 rounded-md border border-zinc-200 bg-white p-4">
+                    <p className="text-sm font-semibold text-zinc-700">
+                      Pipeline events
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <form action={recordOutreachEvent}>
+                        <input
+                          name="projectId"
+                          type="hidden"
+                          value={project.id}
+                        />
+                        <input name="draftId" type="hidden" value={draft.id} />
+                        <input name="eventAction" type="hidden" value="sent" />
+                        <button
+                          className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50"
+                          type="submit"
+                        >
+                          Mark as manually sent
+                        </button>
+                      </form>
+                      <form action={recordOutreachEvent}>
+                        <input
+                          name="projectId"
+                          type="hidden"
+                          value={project.id}
+                        />
+                        <input name="draftId" type="hidden" value={draft.id} />
+                        <input
+                          name="eventAction"
+                          type="hidden"
+                          value="replied"
+                        />
+                        <button
+                          className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50"
+                          type="submit"
+                        >
+                          Mark as replied
+                        </button>
+                      </form>
+                      <form action={recordOutreachEvent}>
+                        <input
+                          name="projectId"
+                          type="hidden"
+                          value={project.id}
+                        />
+                        <input name="draftId" type="hidden" value={draft.id} />
+                        <input
+                          name="eventAction"
+                          type="hidden"
+                          value="notInterested"
+                        />
+                        <button
+                          className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50"
+                          type="submit"
+                        >
+                          Mark as not interested
+                        </button>
+                      </form>
+                      <form action={recordOutreachEvent}>
+                        <input
+                          name="projectId"
+                          type="hidden"
+                          value={project.id}
+                        />
+                        <input name="draftId" type="hidden" value={draft.id} />
+                        <input
+                          name="eventAction"
+                          type="hidden"
+                          value="optOut"
+                        />
+                        <button
+                          className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100"
+                          type="submit"
+                        >
+                          Mark as opt-out
+                        </button>
+                      </form>
+                    </div>
+                  </div>
                   <div className="mt-4 rounded-md border border-zinc-200 bg-white p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
